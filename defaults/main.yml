@@ -1,4 +1,29 @@
 ---
 # defaults file for sa-tarsnap
-  tarsnap_install_method: repo #source
-  tarsnap_version: 1.0.37 # ignored if not source
+  tarsnap_install_method: repo # source
+  # tarsnap client version — used only by the source install method;
+  # latest stable verified served at https://www.tarsnap.com/download/
+  tarsnap_version: '1.0.41'
+  # binary lands in /usr/local on source installs, /usr/bin via distro repo
+  tarsnap_bin_path: "{{ '/usr/local/bin/tarsnap' if tarsnap_install_method == 'source' else '/usr/bin/tarsnap' }}"
+  tarsnap_config_path: /usr/local/etc/tarsnap.conf
+  tarsnap_download_base_url: https://www.tarsnap.com/download
+  # build deps for the source install method, per distro family
+  # (Debian list = legacy set; RedHat/Alpine = EL9 / musl equivalents)
+  tarsnap_build_dependencies:
+    Debian:
+      - build-essential
+      - ext2fs-dev
+      - zlib1g-dev
+      - libssl-dev
+    RedHat:
+      - gcc
+      - make
+      - e2fsprogs-devel
+      - zlib-devel
+      - openssl-devel
+    Alpine:
+      - build-base
+      - openssl-dev
+      - zlib-dev
+      - e2fsprogs-dev

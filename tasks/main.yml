@@ -1,3 +1,4 @@
 ---
 # tasks file for sa-tarsnap
-  - include: tasks_tarsnap.yml
+- name: TARSNAP | Include tarsnap installation tasks
+  ansible.builtin.include_tasks: tasks_tarsnap.yml

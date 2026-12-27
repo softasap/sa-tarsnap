@@ -1,0 +1,68 @@
+---
+# Verify playbook for the default (libvirt) scenario.
+# Scope: client install + config layout + version report — NOT real backups
+# (tarsnap needs a registered machine key; see role header note).
+# NOTE: verify plays do not see role defaults — the expected version below
+# mirrors defaults/main.yml tarsnap_version; update both together. The
+# binary path follows the per-platform install method from molecule host_vars.
+- name: Verify tarsnap client
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    tarsnap_version_expected: '1.0.41'
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | Compute expected binary path per install method
+      ansible.builtin.set_fact:
+        tarsnap_bin_expected: "{{ '/usr/local/bin/tarsnap' if tarsnap_install_method == 'source' else '/usr/bin/tarsnap' }}"
+
+    - name: Verify | Collect package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert tarsnap package present (repo method)
+      ansible.builtin.assert:
+        that:
+          - "'tarsnap' in ansible_facts.packages"
+        fail_msg: "tarsnap package is not installed"
+        success_msg: "tarsnap package is installed"
+      when: tarsnap_install_method == 'repo'
+
+    - name: Verify | Stat tarsnap binary
+      ansible.builtin.stat:
+        path: "{{ tarsnap_bin_expected }}"
+      register: tarsnap_bin
+
+    - name: Verify | Stat tarsnap config
+      ansible.builtin.stat:
+        path: /usr/local/etc/tarsnap.conf
+      register: tarsnap_conf
+
+    - name: Verify | Assert client layout exists
+      ansible.builtin.assert:
+        that:
+          - tarsnap_bin.stat.exists
+          - tarsnap_bin.stat.executable
+          - tarsnap_conf.stat.exists
+        fail_msg: "tarsnap layout incomplete: bin={{ tarsnap_bin.stat.exists }} conf={{ tarsnap_conf.stat.exists }}"
+        success_msg: "tarsnap client layout present"
+
+    - name: Verify | Report tarsnap version
+      ansible.builtin.command: "{{ tarsnap_bin_expected }} --version"
+      changed_when: false
+      register: tarsnap_version_out
+
+    - name: Verify | Assert tarsnap version (source method)
+      ansible.builtin.assert:
+        that:
+          - "tarsnap_version_expected in tarsnap_version_out.stdout"
+        fail_msg: "tarsnap --version reported {{ tarsnap_version_out.stdout | trim }}, expected {{ tarsnap_version_expected }}"
+      when: tarsnap_install_method == 'source'
+
+    - name: Verify | Show tarsnap version
+      ansible.builtin.debug:
+        msg: "tarsnap reports {{ tarsnap_version_out.stdout | trim }} (method: {{ tarsnap_install_method }})"

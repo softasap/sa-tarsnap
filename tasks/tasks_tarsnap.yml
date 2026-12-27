@@ -1,118 +1,145 @@
 ---
+#  sa-tarsnap: install the tarsnap client (binary + config layout).
+#  NOTE: no real backups are performed — tarsnap needs a registered machine
+#  key; this role provisions the client, its config sample and nothing else.
 
-  - name: TARSNAP | Check if is present
-    command: test -x /usr/local/bin/tarsnap
-    ignore_errors: yes
-    register: tarsnap_present
-    changed_when: false
-    tags:
-      - tarsnap
+- name: TARSNAP | Check if is present
+  ansible.builtin.command: "test -x {{ tarsnap_bin_path }}"
+  ignore_errors: true
+  register: tarsnap_present
+  changed_when: false
+  tags:
+    - tarsnap
 
-  - block:
+- name: TARSNAP | Install source build dependencies
+  ansible.builtin.package:
+    name: "{{ tarsnap_build_dependencies[ansible_os_family] }}"
+    state: present
+  when:
+    - tarsnap_install_method == 'source'
+    - tarsnap_present is failed
+  become: true
+  tags:
+    - tarsnap
 
-    - name: TARSNAP | Dependencies
-      apt: pkg="{{ item }}" state="present"
-      with_items:
-        - build-essential
-        - ext2fs-dev
-        - zlib1g-dev
-        - libssl-dev
-      become: yes
-      when: tarsnap_present is failed
-      tags:
-        - tarsnap
-
+- name: TARSNAP | Install from source
+  when:
+    - tarsnap_install_method == 'source'
+    - tarsnap_present is failed
+  block:
     - name: TARSNAP | Download source code
-      get_url:
-        url: "https://www.tarsnap.com/download/tarsnap-autoconf-{{ tarsnap_version | default('1.0.37') }}.tgz"
-        dest: "/tmp/tarsnap-autoconf-{{ tarsnap_version | default('1.0.37') }}.tgz"
-      when: tarsnap_present is failed
+      ansible.builtin.get_url:
+        url: "{{ tarsnap_download_base_url }}/tarsnap-autoconf-{{ tarsnap_version }}.tgz"
+        dest: "/var/tmp/tarsnap-autoconf-{{ tarsnap_version }}.tgz"
+        mode: "0644"
       tags:
         - tarsnap
 
     - name: TARSNAP | Unpack distribution
-      shell: "tar xfz tarsnap-autoconf-{{ tarsnap_version | default('1.0.37') }}.tgz"
-      when: tarsnap_present is failed
-      args:
-        chdir: /tmp
-  #    unarchive: src="/tmp/tarsnap-autoconf-{{tarsnap_version | default('1.0.37')}}.tgz" dest=/tmp remote_src=yes
+      ansible.builtin.unarchive:
+        src: "/var/tmp/tarsnap-autoconf-{{ tarsnap_version }}.tgz"
+        dest: /var/tmp
+        remote_src: true
+        creates: "/var/tmp/tarsnap-autoconf-{{ tarsnap_version }}/configure"
+      become: true
       tags:
         - tarsnap
-        - skip_ansible_lint
 
-    - name: TARSNAP | build / configure
-      shell: ./configure
-      when: tarsnap_present is failed
+    - name: TARSNAP | Build / configure
+      # guarded by the block (fresh install only) — the change is the build
+      ansible.builtin.command: ./configure
       args:
-        chdir: "/tmp/tarsnap-autoconf-{{ tarsnap_version | default('1.0.37') }}"
+        chdir: "/var/tmp/tarsnap-autoconf-{{ tarsnap_version }}"
+        creates: "/var/tmp/tarsnap-autoconf-{{ tarsnap_version }}/Makefile"
+      changed_when: true
+      become: true
       tags:
         - tarsnap
-        - skip_ansible_lint
 
-    - name: TARSNAP | make install
-      shell: make install clean
+    - name: TARSNAP | Make install
+      # guarded by the block (fresh install only) — the change is the install
+      ansible.builtin.command: make install
       args:
-        chdir: "/tmp/tarsnap-autoconf-{{ tarsnap_version | default('1.0.37') }}"
-      when: tarsnap_present is failed
-      become: yes
+        chdir: "/var/tmp/tarsnap-autoconf-{{ tarsnap_version }}"
+        creates: "{{ tarsnap_bin_path }}"
+      changed_when: true
+      become: true
       tags:
         - tarsnap
-        - skip_ansible_lint
-    when: tarsnap_install_method == "source"
 
-  - block:
-      - name: TARSNAP | add apt key
-        apt_key:
-          url: https://pkg.tarsnap.com/tarsnap-deb-packaging-key.asc
-          state: present
-        when: tarsnap_present is failed
-        become: yes
-        tags:
+- name: TARSNAP | Install from apt repository (Debian family)
+  when:
+    - tarsnap_install_method == 'repo'
+    - ansible_os_family == 'Debian'
+    - tarsnap_present is failed
+  block:
+    - name: TARSNAP | Ensure apt keyrings directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+      become: true
+      tags:
+        - tarsnap
+
+    - name: TARSNAP | Add apt signing key
+      ansible.builtin.get_url:
+        url: https://pkg.tarsnap.com/tarsnap-deb-packaging-key.asc
+        dest: /etc/apt/keyrings/tarsnap-deb-packaging-key.asc
+        mode: "0644"
+      become: true
+      tags:
+        - tarsnap
+
+    - name: TARSNAP | Ensure gpg is available for apt_repository
+      # apt_repository validates the new source via gpg even in signed-by
+      # mode; minimal Debian 13 images ship without it
+      ansible.builtin.package:
+        name: gnupg
+        state: present
+      become: true
+      tags:
+        - tarsnap
+
+    - name: TARSNAP | Add tarsnap apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/tarsnap-deb-packaging-key.asc] http://pkg.tarsnap.com/deb/{{ ansible_distribution_release }} ./"
+        state: present
+      become: true
+      tags:
+        - tarsnap
+
+    - name: TARSNAP | Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
+      tags:
+        - tarsnap
+
+    - name: TARSNAP | Install package
+      ansible.builtin.apt:
+        name:
           - tarsnap
+          - tarsnap-archive-keyring
+        state: present
+      become: true
+      tags:
+        - tarsnap
 
-      - name: TARSNAP | add tarsnap apt repository
-        apt_repository:
-          repo: "deb http://pkg.tarsnap.com/deb/{{ ansible_distribution_release }} ./"
-          state: present
-        when: tarsnap_present is failed
-        become: yes
-        tags:
-          - tarsnap
+- name: TARSNAP | Check config present
+  ansible.builtin.stat:
+    path: "{{ tarsnap_config_path }}"
+  register: tarsnap_conf_present
+  tags:
+    - tarsnap
 
-      - name: TARSNAP | Update apt cache
-        apt: update_cache=yes
-        when: tarsnap_present is failed
-        become: yes
-        tags:
-          - tarsnap
-
-      - name: TARSNAP | Install package
-        apt:
-         pkg:
-           - tarsnap
-           - tarsnap-archive-keyring
-         state: present
-        when: tarsnap_present is failed
-        become: yes
-        tags:
-          - tarsnap
-
-    when: tarsnap_install_method == "repo"
-
-  - name: TARSNAP | Check config present
-    command: test -x /usr/local/etc/tarsnap.conf
-    ignore_errors: yes
-    register: tarsnap_conf_present
-    tags:
-      - tarsnap
-      - skip_ansible_lint
-
-  - name: TARSNAP | Populate initial config, if not
-    get_url:
-        url: https://raw.githubusercontent.com/Tarsnap/tarsnap/master/tar/tarsnap.conf.sample
-        dest: /usr/local/etc/tarsnap.conf
-    when: tarsnap_conf_present is failed
-    become: yes
-    tags:
-      - tarsnap
-      - skip_ansible_lint
+- name: TARSNAP | Populate initial config, if absent
+  ansible.builtin.get_url:
+    url: https://raw.githubusercontent.com/Tarsnap/tarsnap/master/tar/tarsnap.conf.sample
+    dest: "{{ tarsnap_config_path }}"
+    mode: "0644"
+  when: not tarsnap_conf_present.stat.exists
+  become: true
+  tags:
+    - tarsnap

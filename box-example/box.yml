@@ -1,30 +1,40 @@
 ---
-- hosts: www
+- name: Provision box with tarsnap client
+  hosts: www
+  gather_facts: false
 
   vars:
-    - root_dir: ..
-
+    - box_option_install_python3: true
+    - box_option_install_git: true
+    - box_option_install_tarsnap: true
 
   pre_tasks:
-    - debug: msg="Pre tasks section"
+    - name: Pre tasks section
+      ansible.builtin.debug:
+        msg: "Pre tasks section"
 
-    - name: ANSIBLE PYTHON | install python 2
-      raw: test -e /usr/bin/python || (apt -qqy update && apt install -qy python-minimal)
-      become: yes
+    - name: ANSIBLE PYTHON | install python 3 fallback if needed
+      ansible.builtin.raw: test -e /usr/bin/python3 || (apt-get -qqy update && apt-get install -qy python3-minimal)
+      become: true
+      changed_when: false
 
-    - name:  UNPRIVILEGED USERS | Get acl dependency (ansible unprivileged user operations magic)
-      apt: pkg="acl"
-      become: yes
+    - name: UNPRIVILEGED USERS | Get acl dependency (ansible unprivileged user operations magic)
+      ansible.builtin.apt:
+        name: acl
+        update_cache: true
+        cache_valid_time: 86400
+      become: true
 
-    - name: gather facts
-      setup:
+    - name: Gather facts
+      ansible.builtin.setup:
       tags: always
 
   roles:
-     - {
-         role: "sa-tarsnap"
-       }
-
+    - role: sa_tarsnap
+      # tarsnap_install_method: repo  (default) | source
+      # tarsnap_version: '1.0.41'     (source method only)
 
   tasks:
-    - debug: msg="Tasks section"
+    - name: Tasks section
+      ansible.builtin.debug:
+        msg: "Tasks section"

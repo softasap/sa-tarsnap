@@ -1,0 +1,44 @@
+---
+# Verify playbook for the docker scenario (what CI runs).
+# Ubuntu-only (repo install method); no systemd-dependent checks —
+# containers may lack systemd as PID 1. Scope: client + config layout +
+# version report, NOT real backups (needs a registered machine key).
+- name: Verify tarsnap client (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | Collect package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert tarsnap package present
+      ansible.builtin.assert:
+        that:
+          - "'tarsnap' in ansible_facts.packages"
+        fail_msg: "tarsnap package is not installed"
+        success_msg: "tarsnap package is installed"
+
+    - name: Verify | Stat tarsnap config
+      ansible.builtin.stat:
+        path: /usr/local/etc/tarsnap.conf
+      register: tarsnap_conf
+
+    - name: Verify | Assert config layout exists
+      ansible.builtin.assert:
+        that:
+          - tarsnap_conf.stat.exists
+        fail_msg: "/usr/local/etc/tarsnap.conf is missing"
+
+    - name: Verify | Report tarsnap version
+      ansible.builtin.command: /usr/bin/tarsnap --version
+      changed_when: false
+      register: tarsnap_version_out
+
+    - name: Verify | Show tarsnap version
+      ansible.builtin.debug:
+        msg: "tarsnap reports {{ tarsnap_version_out.stdout | trim }}"
